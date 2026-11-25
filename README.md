@@ -74,6 +74,8 @@ The flow regenerates eight fixed-shape vectors using the independent golden mode
 
 ## Research status
 
+The host tests, Vitis C simulation, HLS synthesis and Verilog C/RTL co-simulation completed. The eight simulated hardware invocations averaged 6,572 cycles. [Initial HLS results and limitations](results/initial-hls.md)
+
 The conventional kernel is the starting point for HLS experiments. Its dot product, softmax denominator, and value-weighted output each carry an FP32 addition across iterations. To choose the first optimization, inspect the loop schedule and test interleaving independent outputs or queries where a floating-point recurrence limits throughput. Record each variant against the same inputs, dimensions, clock constraint, interface and accuracy threshold. Keep this version available for regression.
 
 The research comparison calls for an optimized conventional baseline, larger sequence lengths, and placed-and-routed timing before a claim about accelerator speedup. Board runtime, DDR traffic, power and energy require a separate measurement campaign.
