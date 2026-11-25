@@ -1,0 +1,20 @@
+PASS hand-scaled  N=2 dk=4 dv=1
+PASS random-1-3-5  N=1 dk=3 dv=5
+PASS random-3-1-4  N=3 dk=1 dv=4
+PASS random-7-5-3  N=7 dk=5 dv=3
+PASS random-15-8-4  N=15 dk=8 dv=4
+PASS random-16-8-4  N=16 dk=8 dv=4
+PASS random-17-8-4  N=17 dk=8 dv=4
+PASS random-33-16-7  N=33 dk=16 dv=7
+PASS random-64-32-16  N=64 dk=32 dv=16
+PASS zero  N=16 dk=8 dv=4
+PASS prefix-average  N=16 dk=8 dv=4
+PASS identical-q-k  N=16 dk=8 dv=4
+PASS repeated-keys  N=16 dk=8 dv=4
+PASS extreme  N=16 dk=8 dv=4
+PASS negative-logits  N=16 dk=8 dv=4
+PASS causal-original  N=16 dk=8 dv=4
+PASS causal-edited  N=16 dk=8 dv=4
+PASS 17 cases, 1999 output elements; future-token invariance passed
+Output max_abs=3.69545e-07 mean_abs=3.71578e-08 RMSE=5.73e-08
+Max relative error for |reference| >= 1e-3: 3.57659e-05
