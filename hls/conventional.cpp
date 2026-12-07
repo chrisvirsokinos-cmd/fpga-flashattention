@@ -52,7 +52,8 @@ output_rows:
         for (int c = 0; c < ValueDim; ++c) {
             float sum = 0;
             for (int j = 0; j <= i; ++j)
-                sum += probability[i][j] * values[j * ValueDim + c];
+			#pragma HLS PIPELINE II=1
+            	sum += probability[i][j] * values[j * ValueDim + c];
             out[i * ValueDim + c] = sum;
         }
     }
