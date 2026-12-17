@@ -1,8 +1,7 @@
-#include "self_attention.hpp"
+#include "../testbench/self_attention.hpp"
 #include <cmath>
 
-// Row-major buffers supplied by the caller. Scores and probabilities each
-// require Tokens * Tokens floats. Only the causal prefix of each row is used.
+// keep scores and probabilities in DDR
 void self_attention_baseline(const float* q, const float* k, const float* v,
                                  float* scores, float* probabilities, float* out) {
 #pragma HLS INTERFACE m_axi port=q offset=slave bundle=memory depth=QuerySize
@@ -20,7 +19,7 @@ void self_attention_baseline(const float* q, const float* k, const float* v,
 #pragma HLS INTERFACE s_axilite port=return bundle=control
     const float scale = 1.0f / std::sqrt(static_cast<float>(KeyDim));
 
-    // S = Q K^T / sqrt(KeyDim)
+    // skip future tokens
     for (int i = 0; i < Tokens; ++i) {
         for (int j = 0; j <= i; ++j) {
             float dot = 0.0f;
@@ -30,7 +29,7 @@ void self_attention_baseline(const float* q, const float* k, const float* v,
         }
     }
 
-    // P = causal softmax(S)
+    // subtract the max to avoid overflow
     for (int i = 0; i < Tokens; ++i) {
         const int row = i * Tokens;
         float peak = scores[row];
@@ -47,7 +46,7 @@ void self_attention_baseline(const float* q, const float* k, const float* v,
             probabilities[row + j] /= denominator;
     }
 
-    // O = P V
+    // same weights for all four columns of V
     for (int i = 0; i < Tokens; ++i) {
         for (int c = 0; c < ValueDim; ++c) {
             float sum = 0.0f;

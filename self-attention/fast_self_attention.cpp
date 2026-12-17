@@ -1,4 +1,4 @@
-#include "self_attention.hpp"
+#include "../testbench/self_attention.hpp"
 #include <hls_math.h>
 #include <ap_fixed.h>
 #include <algorithm>
@@ -9,12 +9,12 @@ using dot_t = ap_fixed<51, 19>;
 using sum_t = ap_fixed<32, 10>;
 using acc_t = ap_fixed<32, 12, AP_RND, AP_SAT>;
 
+// only count pairs on and below the diagonal
 constexpr int Pairs = Tokens * (Tokens + 1) / 2;
 
 struct qrow_t { qk_t v[KeyDim]; };
 struct row_t  { float v[ValueDim]; };
 
-// ---------------------------------------------------------------- loaders
 static void load_q(const float q[QuerySize], hls::stream<qrow_t>& out) {
     #pragma HLS INLINE off
     qrow_t r;
@@ -48,7 +48,6 @@ static void load_v(const float v[ValueSize], hls::stream<row_t>& out) {
     }
 }
 
-// ---------------------------------------------------------------- scores
 static void produce_scores(hls::stream<qrow_t>& qs,
                            hls::stream<qrow_t>& ks,
                            hls::stream<float>& score_fifo) {
@@ -56,19 +55,19 @@ static void produce_scores(hls::stream<qrow_t>& qs,
 
     const float scale = 1.0f / hls::sqrtf(static_cast<float>(KeyDim));
 
-    qrow_t qrow, krow;                 // current query row / newest key row
-    qk_t kbuf[Tokens][KeyDim];         // keys of previous tokens
+    qrow_t qrow, krow;
+    qk_t kbuf[Tokens][KeyDim];         // reuse these keys for later queries
     #pragma HLS ARRAY_PARTITION variable=kbuf complete dim=2
     #pragma HLS BIND_STORAGE variable=kbuf type=ram_2p impl=lutram
 
     int i = 0, j = 0;
 
+    // one loop so the pipeline keeps going between rows
     score_rows:
     for (int n = 0; n < Pairs; ++n) {
         #pragma HLS PIPELINE II=1
-        //#pragma HLS DEPENDENCE variable=kbuf inter false
 
-        if (j == 0) {                  // new token arrives
+        if (j == 0) {
             qrow = qs.read();
             krow = ks.read();
         }
@@ -77,13 +76,14 @@ static void produce_scores(hls::stream<qrow_t>& qs,
         dot_loop:
         for (int d = 0; d < KeyDim; ++d) {
             #pragma HLS UNROLL
+            // on the diagonal the key is still in krow
             const qk_t kv = (j == i) ? krow.v[d] : kbuf[j][d];
             dot += qrow.v[d] * kv;
         }
 
         score_fifo.write(dot.to_float() * scale);
 
-        if (j == i) {                  // end of row: store the new key
+        if (j == i) {                  // save it for the next rows
             for (int d = 0; d < KeyDim; ++d) {
                 #pragma HLS UNROLL
                 kbuf[i][d] = krow.v[d];
@@ -96,7 +96,6 @@ static void produce_scores(hls::stream<qrow_t>& qs,
     }
 }
 
-// ---------------------------------------------------------------- row max
 static void buffer_rows(hls::stream<float>& scores,
                         hls::stream<float>& even_rows,
                         hls::stream<float>& odd_rows,
@@ -113,6 +112,7 @@ static void buffer_rows(hls::stream<float>& scores,
         if ((i & 1) == 0) even_rows.write(score);
         else              odd_rows.write(score);
 
+        // start from the first score in case they are all negative
         const float new_peak = (j == 0 || score > peak) ? score : peak;
         peak = new_peak;
 
@@ -126,7 +126,6 @@ static void buffer_rows(hls::stream<float>& scores,
     }
 }
 
-// ---------------------------------------------------------------- exp + sum
 static void produce_weights(hls::stream<float>& even_rows,
                             hls::stream<float>& odd_rows,
                             hls::stream<float>& peaks,
@@ -148,6 +147,7 @@ static void produce_weights(hls::stream<float>& even_rows,
         const float score = ((i & 1) == 0) ? even_rows.read() : odd_rows.read();
         const float weight = hls::expf(score - peak);
         numerators.write(weight);
+        // fixed point for the sum only
         sum += sum_t(weight);
 
         if (j == i) {
@@ -160,7 +160,6 @@ static void produce_weights(hls::stream<float>& even_rows,
     }
 }
 
-// ---------------------------------------------------------------- normalize
 static void normalize_weights(hls::stream<float>& numerators,
                               hls::stream<float>& denominators,
                               hls::stream<float>& weight_fifo) {
@@ -183,7 +182,6 @@ static void normalize_weights(hls::stream<float>& numerators,
     }
 }
 
-// ---------------------------------------------------------------- weights * V
 static void consume_weights(hls::stream<float>& weight_fifo,
                             hls::stream<row_t>& vs,
                             hls::stream<row_t>& rows) {
@@ -193,8 +191,8 @@ static void consume_weights(hls::stream<float>& weight_fifo,
     acc_t acc[ValueDim];
     #pragma HLS ARRAY_PARTITION variable=acc complete dim=1
 
-    row_t vrow;                        // newest value row
-    float vbuf[Tokens][ValueDim];      // values of previous tokens
+    row_t vrow;
+    float vbuf[Tokens][ValueDim];
     #pragma HLS ARRAY_PARTITION variable=vbuf complete dim=2
     #pragma HLS BIND_STORAGE variable=vbuf type=ram_2p impl=lutram
 
@@ -211,6 +209,7 @@ static void consume_weights(hls::stream<float>& weight_fifo,
             #pragma HLS UNROLL
             const float vv = (j == i) ? vrow.v[c] : vbuf[j][c];
             const acc_t prod = acc_t(weight * vv);
+            // first product starts a fresh sum
             acc[c] = (j == 0) ? prod : acc_t(acc[c] + prod);
         }
 
@@ -230,7 +229,6 @@ static void consume_weights(hls::stream<float>& weight_fifo,
     }
 }
 
-// ---------------------------------------------------------------- output
 static void write_out(hls::stream<row_t>& rows, float out[ValueSize]) {
     #pragma HLS INLINE off
     for (int i = 0; i < Tokens; ++i) {
@@ -242,7 +240,6 @@ static void write_out(hls::stream<row_t>& rows, float out[ValueSize]) {
     }
 }
 
-// ---------------------------------------------------------------- dataflow
 static void attention_dataflow(const float q[QuerySize],
                                const float k[QuerySize],
                                const float v[ValueSize],
@@ -261,6 +258,7 @@ static void attention_dataflow(const float q[QuerySize],
     #pragma HLS STREAM variable=score_fifo depth=24
     #pragma HLS STREAM variable=weight_fifo depth=16
 
+    // fill one FIFO while reading the other
     hls::stream<float> even_rows("even_rows");
     hls::stream<float> odd_rows("odd_rows");
     hls::stream<float> peaks("peaks");
@@ -268,6 +266,7 @@ static void attention_dataflow(const float q[QuerySize],
     #pragma HLS STREAM variable=odd_rows depth=2*Tokens
     #pragma HLS STREAM variable=peaks depth=2
 
+    // leave room for a full row until the sum is ready
     hls::stream<float> numerators("numerators");
     hls::stream<float> denominators("denominators");
     #pragma HLS STREAM variable=numerators depth=2*Tokens
@@ -287,7 +286,6 @@ static void attention_dataflow(const float q[QuerySize],
     write_out(rows, out);
 }
 
-// ---------------------------------------------------------------- top
 void fast_self_attention(const float q[QuerySize], const float k[QuerySize],
                   const float v[ValueSize], float out[ValueSize]) {
 #pragma HLS INTERFACE m_axi port=q   offset=slave bundle=gmem0 depth=QuerySize
